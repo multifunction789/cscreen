@@ -1,10 +1,15 @@
 'use client'
-import { useState, useEffect } from 'react'
+import ProductionFields from '@/components/ProductionFields'
+import { thaiAmountToWords } from '@/lib/money.mjs'
+import { createInvoiceReceipt } from '@/lib/actions/payment.actions'
+import { useState, useEffect, useRef } from 'react'
+import { useRouter } from 'next/navigation'
+import InvoiceJobDialog from '@/components/InvoiceJobDialog'
 import {
   getInvoices, insertInvoice, updateInvoice, deleteInvoice,
-  getCustomers, insertJobOrder, getJobOrdersLight,
-  getMaterials, deductMaterial,
-  getReceipts, insertReceipt,
+  getCustomers, getJobOrdersLight,
+  getMaterials,
+  getReceipts,
 } from '@/lib/db'
 import { fmtDate, SHOP } from '@/lib/shop'
 import { todayStr, exportJpeg, shareDoc, printDoc } from '@/lib/docUtils'
@@ -13,31 +18,7 @@ import LoadingSpinner from '@/components/ui/LoadingSpinner'
 const emptyItem = { desc: '', qty: 1, price: 0, amount: 0, material_id: null, sizes: {} }
 
 /* ── Thai Baht → Words ─────────────────────────────────── */
-function thaiAmountToWords(amount) {
-  const ones = ['','หนึ่ง','สอง','สาม','สี่','ห้า','หก','เจ็ด','แปด','เก้า']
-  const pos  = ['','สิบ','ร้อย','พัน','หมื่น','แสน']
-  function chunk(n) {
-    if (n === 0) return ''
-    const s = String(n); let out = ''
-    for (let i = 0; i < s.length; i++) {
-      const d = parseInt(s[i]), p = s.length - i - 1
-      if (d === 0) continue
-      if (p === 1 && d === 1) { out += 'สิบ'; continue }
-      if (p === 1 && d === 2) { out += 'ยี่สิบ'; continue }
-      out += ones[d] + pos[p]
-    }
-    return out
-  }
-  const fixed = parseFloat(amount || 0).toFixed(2)
-  const [bStr, sStr] = fixed.split('.')
-  const baht = parseInt(bStr), satang = parseInt(sStr)
-  let result = baht === 0 ? 'ศูนย์'
-    : baht >= 1000000 ? chunk(Math.floor(baht/1000000)) + 'ล้าน' + chunk(baht % 1000000)
-    : chunk(baht)
-  result += 'บาท'
-  if (satang > 0) result += chunk(satang) + 'สตางค์'
-  return result + 'ถ้วน'
-}
+
 
 function calcItems(items) {
   return items.map(it => ({ ...it, amount: (parseFloat(it.qty)||0) * (parseFloat(it.price)||0) }))
@@ -51,6 +32,11 @@ const emptyForm = () => ({
 })
 
 export default function InvoicePage() {
+  const receiptRequests = useRef(new Map())
+  const router = useRouter()
+  const [jobInvoice, setJobInvoice] = useState(null)
+  const creatingJob = !!jobInvoice
+  const jobDialog = jobInvoice && <InvoiceJobDialog invoice={jobInvoice} onClose={() => setJobInvoice(null)} onCreated={id => { setJobInvoice(null); router.push('/joborder/' + id) }} />
   const [rows, setRows]           = useState([])
   const [customers, setCustomers] = useState([])
   const [jobs, setJobs]           = useState([])
@@ -143,9 +129,7 @@ export default function InvoicePage() {
       const code = 'INV-' + String(Math.max(maxNum + 1, 1001)).padStart(4,'0')
       const { error } = await insertInvoice({ ...payload, code })
       if (error) { setSaving(false); return alert('❌ บันทึกไม่สำเร็จ: ' + error.message) }
-      for (const it of items) {
-        if (it.material_id && it.qty > 0) await deductMaterial(it.material_id, parseFloat(it.qty))
-      }
+      // Stock is issued to the job when production actually consumes it.
     }
     setForm(emptyForm()); setShowForm(false); setSaving(false)
     load()
@@ -172,60 +156,30 @@ export default function InvoicePage() {
     window.scrollTo({ top:0, behavior:'smooth' })
   }
 
-  async function handleConvertToJO(inv) {
-    const existJO = jobs.find(j => j.invoice_id === inv.id)
-    if (existJO) return alert(`มีใบงาน ${existJO.code} อยู่แล้ว`)
-    const maxJO = jobs.reduce((max, j) => {
-      const n = parseInt(j.code?.replace('JO-','')||'0'); return n > max ? n : max
-    }, 0)
-    const code = 'JO-' + String(Math.max(maxJO + 1, 1001)).padStart(4,'0')
-    // Build size columns — use sizes that have qtys in the invoice items, fall back to defaults
-    const defSizes = ['SS','S','M','L','XL','2XL','3XL','4XL','5XL','6XL']
-    const usedSizesSet = new Set()
-    ;(inv.items||[]).forEach(it => {
-      Object.entries(it.sizes||{}).forEach(([s,v]) => { if (parseInt(v) > 0) usedSizesSet.add(s) })
-    })
-    const joSizes = usedSizesSet.size > 0
-      ? [...defSizes.filter(s => usedSizesSet.has(s)), ...[...usedSizesSet].filter(s => !defSizes.includes(s))]
-      : defSizes
-    await insertJobOrder({
-      code, customer_id: inv.customer_id, invoice_id: inv.id,
-      item_desc: (inv.items||[]).map(it => it.desc).join(', '),
-      status: 'รอออกแบบ',
-      items: {
-        type: 'size_matrix', sizes: joSizes,
-        rows: (inv.items||[]).map(it => ({
-          style: it.desc||'',
-          qtys: Object.fromEntries(joSizes.map(s => [s, it.sizes?.[s] ? String(it.sizes[s]) : ''])),
-        })),
-      },
-    })
-    await updateInvoice(inv.id, { jo_created: true })
-    alert(`✅ สร้างใบงาน ${code} แล้ว`)
-    load()
-    setView(v => v ? { ...v, jo_created: true } : v)
+  function handleConvertToJO(inv) {
+    if (jobs.filter(j => j.invoice_id === inv.id).length > 1) { setView(inv); return }
+    const existing = jobs.find(j => j.invoice_id === inv.id)
+    if (existing) { router.push('/joborder/' + existing.id); return }
+    setJobInvoice(inv)
   }
 
   /* ── Convert Invoice → Receipt ── */
   async function handleConvertToReceipt(inv) {
-    const existRec = receipts.find(r => r.invoice_id === inv.id)
-    if (existRec) return alert(`มีใบเสร็จ ${existRec.code} อยู่แล้ว`)
-    const maxRec = receipts.reduce((max, r) => {
-      const n = parseInt(r.code?.replace('REC-','')||'0'); return n > max ? n : max
-    }, 0)
-    const code = 'REC-' + String(Math.max(maxRec + 1, 1001)).padStart(4,'0')
-    const { data, error } = await insertReceipt({
-      code,
-      invoice_id:   inv.id,
-      customer_id:  inv.customer_id,
-      total:        inv.total,
-      document_date: todayStr(),
-      paid:         false,
-    })
-    if (error) return alert('เกิดข้อผิดพลาด: ' + error.message)
-    alert(`✅ สร้างใบเสร็จ ${code} แล้ว — ไปที่เมนู "ใบเสร็จ" เพื่อยืนยันการรับเงิน`)
-    load()
-    setView(v => v ? { ...v, receipt_created: true } : v)
+    const remaining = Math.round((inv.total - receipts.filter(r => r.invoice_id === inv.id).reduce((n,r) => n + Number(r.total || 0), 0)) * 100) / 100
+    if (remaining <= 0) return alert('ออกใบเสร็จครบยอดแล้ว กรุณาตรวจใบเสร็จที่ยังรอรับชำระ')
+    const input = window.prompt('ยอดที่ต้องการออกใบเสร็จงวดนี้ (มัดจำหรือส่วนที่เหลือ)\nยังออกได้อีก ' + remaining.toLocaleString() + ' บาท', String(remaining))
+    if (input === null) return
+    const amount = Number(input)
+    if (!Number.isFinite(amount) || amount <= 0 || amount > remaining) return alert('ยอดรับเงินไม่ถูกต้อง')
+    const key = inv.id + ':' + amount
+    if (!receiptRequests.current.has(key)) receiptRequests.current.set(key, crypto.randomUUID())
+    let result
+    try { result = await createInvoiceReceipt(inv.id, amount, receiptRequests.current.get(key)) }
+    catch { return alert('เชื่อมต่อไม่สำเร็จ ลองอีกครั้งด้วยยอดเดิมได้โดยไม่สร้างซ้ำ') }
+    if (result.error) return alert(result.error)
+    receiptRequests.current.delete(key)
+    alert('สร้างใบเสร็จ ' + result.data.code + ' แล้ว — ยืนยันเมื่อรับเงินจริงที่หน้าใบเสร็จ')
+    await load()
   }
 
   const filtered    = rows.filter(r => {
@@ -250,6 +204,7 @@ export default function InvoicePage() {
 
     return (
       <div style={{ maxWidth:794, margin:'0 auto', padding:24 }}>
+        {jobDialog}
 
         {/* ── TOOLBAR ── */}
         <div className="no-print" style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:16, gap:8, flexWrap:'wrap' }}>
@@ -259,18 +214,17 @@ export default function InvoicePage() {
 
             {/* → ใบงาน */}
             {!relJO ? (
-              <button className="btn btn-outline" onClick={() => handleConvertToJO(view)}>
+              <button className="btn btn-outline" disabled={creatingJob} onClick={() => handleConvertToJO(view)}>
                 📝 สร้างใบงาน
               </button>
             ) : (
               <span style={{ display:'inline-flex', alignItems:'center', gap:5, padding:'6px 12px', borderRadius:8, background:'#EFF6FF', fontSize:13, color:'#1D4ED8', fontWeight:600 }}>
-                📝 {relJO.code}
-                <span style={{ padding:'2px 6px', borderRadius:4, background:'#DBEAFE', fontSize:11 }}>{relJO.status}</span>
+                {jobs.filter(j => j.invoice_id === view.id).map(j => <a key={j.id} href={'/joborder/' + j.id} style={{ marginRight:8 }}>📝 {j.code}</a>)}
               </span>
             )}
 
             {/* → ใบเสร็จ */}
-            {!relRec ? (
+            {receipts.filter(rec => rec.invoice_id === view.id).reduce((n,rec) => n + Number(rec.total || 0),0) < view.total ? (
               <button
                 className="btn btn-outline"
                 style={{ borderColor:'#10B981', color:'#065F46' }}
@@ -315,15 +269,14 @@ export default function InvoicePage() {
             }}>
               {/* Brand */}
               <div style={{ display:'flex', gap:10, alignItems:'flex-start' }}>
-                <img src="/cscreen-logo.png" alt="C-Screen"
+                <img src={SHOP.logo} alt={SHOP.name}
                   style={{ height:66, width:66, objectFit:'contain', flexShrink:0 }} />
                 <div style={{ lineHeight:1.65 }}>
                   <div style={{ fontWeight:900, fontSize:12.5, color:'#111' }}>
-                    ร้าน C-Screen สกรีนเสื้อ-ตัด-เย็บ-ปัก ครบวงจร - หนองจอก
+                    {SHOP.name}
                   </div>
                   <div style={{ fontSize:9.5, color:'#374151' }}>
-                    68/148 หมู่บ้านอมรทรัพย์ ซอยอยู่วิทยา 18 ถนนสุวินทวงศ์ แขวงกระทุ่มราย
-                    เขตหนองจอก กรุงเทพมหานคร 10530
+                    {SHOP.address}
                   </div>
                   <div style={{ fontSize:9.5, color:'#374151' }}>
                     เลขประจำตัวผู้เสียภาษี {SHOP.taxId}
@@ -557,6 +510,7 @@ export default function InvoicePage() {
   // ──── LIST VIEW ──────────────────────────────────────────────
   return (
     <div style={{ display:'flex', flexDirection:'column', gap:16 }}>
+      {jobDialog}
 
       {/* KPI */}
       <div style={{ display:'grid', gridTemplateColumns:'repeat(4,1fr)', gap:14 }}>
@@ -716,6 +670,7 @@ export default function InvoicePage() {
                     <td style={{ padding:'3px 5px' }}>
                       <input type="text" placeholder="รายละเอียด" value={it.desc}
                         onChange={e => updateItem(i,'desc',e.target.value)} style={{ width:'100%' }} />
+<ProductionFields prefix={`รายการ ${i + 1}`} value={it.production || {}} onChange={value => updateItem(i, 'production', value)} />
                       <div style={{ display:'flex', gap:4, marginTop:4, flexWrap:'wrap', alignItems:'center' }}>
                         <span style={{ fontSize:10, color:'var(--text-muted)', fontWeight:600 }}>ไซซ์:</span>
                         {['SS','S','M','L','XL','2XL','3XL','4XL','5XL','6XL'].map(s => (
@@ -830,7 +785,7 @@ export default function InvoicePage() {
                       <tr key={r.id} className="row-link">
                         <td style={{ color:'var(--primary)', fontFamily:'monospace', fontWeight:700 }}>{r.code}</td>
                         <td style={{ fontSize:12, fontFamily:'monospace' }}>
-                          {relJO ? <span style={{ color:'var(--info)', fontWeight:600 }}>{relJO.code}</span>
+                          {relJO ? <span style={{ color:'var(--info)', fontWeight:600 }}>{jobs.filter(j => j.invoice_id === r.id).map(j => <a key={j.id} href={'/joborder/' + j.id} style={{ display:'block' }}>{j.code}</a>)}</span>
                                  : <span style={{ color:'var(--text-muted)' }}>—</span>}
                         </td>
                         <td style={{ fontSize:12, fontFamily:'monospace' }}>
@@ -849,9 +804,9 @@ export default function InvoicePage() {
                           <button className="btn btn-outline btn-sm" onClick={() => setView(r)}>ดู</button>
                           <button className="btn btn-outline btn-sm" onClick={() => startEdit(r)}>✏️</button>
                           {!relJO && (
-                            <button className="btn btn-outline btn-sm" onClick={() => handleConvertToJO(r)} title="สร้างใบงาน">→ JO</button>
+                            <button className="btn btn-outline btn-sm" disabled={creatingJob} onClick={() => handleConvertToJO(r)} title="สร้างใบงาน">→ JO</button>
                           )}
-                          {!relRec && (
+                          {(receipts.filter(rec => rec.invoice_id === r.id).reduce((n,rec) => n + Number(rec.total || 0),0) < r.total) && (
                             <button className="btn btn-outline btn-sm" style={{ color:'#065F46', borderColor:'#10B981' }}
                               onClick={() => handleConvertToReceipt(r)} title="สร้างใบเสร็จ">→ REC</button>
                           )}

@@ -1,4 +1,10 @@
 'use client'
+// components/layout/Sidebar.jsx [MODIFY]
+// Stage 6: เพิ่มกลุ่มเมนูใหม่ "ผู้ดูแลระบบ / Admin" ชี้ /settings/brands, /settings/users
+// (บันทึกเป็น judgment call ในหัวข้อ "รายการนอกเหนือจาก Folder Structure" ของ Stage 6 Report)
+// Stage 7 (Cutover): เอาลิงก์คู่ขนาน "ใบงาน V2 🆕" ออก — /joborder ตอนนี้ชี้ไปโค้ด V2 แล้วโดยตรง
+// (ของเดิมย้ายไป /joborder-legacy เป็นข้อมูลสำรอง ไม่ใส่ไว้ใน nav เพราะไม่ใช่หน้าที่ใช้งานประจำวันอีกต่อไป
+// เข้าได้เฉพาะพิมพ์ URL ตรง ๆ กรณีฉุกเฉินเท่านั้น — ดู Stage 7 Deployment Report)
 import { useState } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
@@ -14,8 +20,8 @@ const navItems = [
     { href: '/receipt',   icon: '🧾', label: 'ใบเสร็จ (Receipt)' },
   ]},
   { group: 'การผลิต / Production', items: [
-    { href: '/joborder',   icon: '📝', label: 'ใบงาน (Job Order)' },
-    { href: '/production', icon: '🖨️', label: 'ติดตามงาน' },
+    { href: '/joborder',    icon: '📝', label: 'ใบงาน (Job Order)' },
+    { href: '/production',  icon: '🖨️', label: 'ติดตามงาน' },
   ]},
   { group: 'คลังสินค้า / Stock', items: [
     { href: '/stock',    icon: '📦', label: 'สต๊อกวัตถุดิบ' },
@@ -31,13 +37,16 @@ const navItems = [
     { href: '/cost',   icon: '🧮', label: 'เปรียบเทียบต้นทุน' },
     { href: '/excel',  icon: '📊', label: 'ดึงรายงาน Excel' },
   ]},
+  { group: 'ผู้ดูแลระบบ / Admin', items: [
+    { href: '/settings/brands', icon: '🏷️', label: 'ตั้งค่า Brand' },
+    { href: '/settings/users',  icon: '🔐', label: 'ผู้ใช้งาน & สิทธิ์' },
+  ]},
 ]
 
 export default function Sidebar({ mobileOpen = false, onMobileClose = () => {} }) {
   const pathname  = usePathname()
   const [collapsed, setCollapsed] = useState(false)
 
-  // Close mobile sidebar when navigating
   function handleNavClick() {
     onMobileClose()
   }
@@ -79,7 +88,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose = () => {} }
               </div>
             )}
             {group.items.map((item) => {
-              const active = pathname === item.href
+              const active = pathname === item.href || (item.href !== '/dashboard' && pathname.startsWith(item.href + '/'))
               return (
                 <Link key={item.href} href={item.href} onClick={handleNavClick}
                   style={{

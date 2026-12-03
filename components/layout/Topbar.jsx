@@ -1,6 +1,12 @@
 'use client'
-import { useState, useEffect } from 'react'
-import { usePathname } from 'next/navigation'
+// components/layout/Topbar.jsx [MODIFY] — ไม่ได้อยู่ใน Folder Structure section 4 ของ Spec ตรง ๆ
+// แต่จำเป็นต้องแก้เพราะ Stage 6 เป็นจุดแรกที่เปิด Auth Guard จริง (proxy.ts) — ของเดิมใช้ชื่อปลอม
+// จาก localStorage ("เจ้าของร้าน" hardcode) ไม่มีปุ่ม Logout เลยแม้แต่ปุ่มเดียว พอมี session จริง
+// แล้วต้องมีทางออกจากระบบได้จริง (คอมพิวเตอร์ใช้ร่วมกันหลายคนในร้าน) — บันทึกเป็น judgment call
+// ในหัวข้อ "รายการนอกเหนือจาก Folder Structure" ของ Stage 6 Deployment Report
+import { useState, useRef, useEffect } from 'react'
+import { usePathname, useRouter } from 'next/navigation'
+import { createClient } from '@/lib/supabase/browser'
 
 const pageTitles = {
   '/dashboard': { title: 'Dashboard',             subtitle: 'ภาพรวมธุรกิจ' },
@@ -9,6 +15,7 @@ const pageTitles = {
   '/invoice':   { title: 'ใบแจ้งหนี้',            subtitle: 'Invoice' },
   '/receipt':   { title: 'ใบเสร็จ',               subtitle: 'Receipt' },
   '/joborder':  { title: 'ใบงาน',                 subtitle: 'Job Order' },
+  '/joborder-legacy': { title: 'ใบงาน (ข้อมูลเดิม)', subtitle: 'Legacy — สำรองไว้ก่อน Cutover เท่านั้น' },
   '/production':{ title: 'ติดตามงาน',             subtitle: 'Production Tracking' },
   '/stock':     { title: 'สต๊อกวัตถุดิบ',          subtitle: 'Raw Material Stock' },
   '/stock-in':  { title: 'รับสินค้าเข้า',          subtitle: 'Stock In' },
@@ -17,27 +24,46 @@ const pageTitles = {
   '/taxdocs':   { title: 'เอกสารภาษี',             subtitle: 'Tax Documents' },
   '/cost':      { title: 'เปรียบเทียบต้นทุน',      subtitle: 'Cost Comparison' },
   '/excel':     { title: 'ดึงรายงาน Excel',         subtitle: 'Export Report' },
+  '/settings/brands': { title: 'ตั้งค่า Brand',    subtitle: 'Settings' },
+  '/settings/users':  { title: 'ผู้ใช้งาน',        subtitle: 'Settings' },
 }
 
-export default function Topbar({ onMenuToggle }) {
-  const pathname = usePathname()
-  const page     = pageTitles[pathname] || { title: 'CSCREEN', subtitle: '' }
+const ROLE_LABEL = {
+  owner: 'Owner',
+  admin: 'Admin',
+  sales: 'ฝ่ายขาย',
+  designer: 'ฝ่ายออกแบบ',
+  production: 'ฝ่ายผลิต',
+  accounting: 'ฝ่ายบัญชี',
+}
 
-  const [username, setUsername] = useState('เจ้าของร้าน')
-  const [editing,  setEditing]  = useState(false)
-  const [tmp, setTmp]           = useState('')
+export default function Topbar({ onMenuToggle, profile }) {
+  const pathname = usePathname()
+  const router = useRouter()
+  const page = pageTitles[pathname] || { title: 'CSCREEN', subtitle: '' }
+
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [loggingOut, setLoggingOut] = useState(false)
+  const menuRef = useRef(null)
 
   useEffect(() => {
-    const saved = localStorage.getItem('cscreen_username')
-    if (saved) setUsername(saved)
+    function onClickOutside(e) {
+      if (menuRef.current && !menuRef.current.contains(e.target)) setMenuOpen(false)
+    }
+    document.addEventListener('mousedown', onClickOutside)
+    return () => document.removeEventListener('mousedown', onClickOutside)
   }, [])
 
-  function saveName() {
-    const name = tmp.trim() || username
-    setUsername(name)
-    localStorage.setItem('cscreen_username', name)
-    setEditing(false)
+  async function handleLogout() {
+    setLoggingOut(true)
+    const supabase = createClient()
+    await supabase.auth.signOut()
+    router.push('/login')
+    router.refresh()
   }
+
+  const displayName = profile?.full_name?.trim() || 'ผู้ใช้งาน'
+  const roleLabel = ROLE_LABEL[profile?.role] || profile?.role || ''
 
   return (
     <header style={{
@@ -56,12 +82,11 @@ export default function Topbar({ onMenuToggle }) {
 
       {/* Left: hamburger (mobile) + title */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-        {/* Hamburger — hidden on desktop, shown on mobile via CSS */}
         <button
           className="topbar-hamburger"
           onClick={onMenuToggle}
           style={{
-            display: 'none',          /* CSS overrides to flex on mobile */
+            display: 'none',
             width: 36, height: 36,
             border: '1.5px solid var(--border)',
             borderRadius: 8,
@@ -88,7 +113,6 @@ export default function Topbar({ onMenuToggle }) {
 
       {/* Right: user */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
-        {/* Notification */}
         <button style={{ width: 36, height: 36, border: '1.5px solid var(--border)', borderRadius: 8, background: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 15, color: 'var(--text-muted)', position: 'relative', cursor: 'pointer' }}
           onMouseEnter={e => { e.currentTarget.style.borderColor = 'var(--primary)' }}
           onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--border)' }}>
@@ -96,25 +120,36 @@ export default function Topbar({ onMenuToggle }) {
           <span style={{ position: 'absolute', top: 4, right: 4, width: 8, height: 8, background: 'var(--primary)', borderRadius: '50%', border: '2px solid #fff' }} />
         </button>
 
-        {/* User */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <div style={{ width: 34, height: 34, background: 'var(--primary)', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 700, fontSize: 13, flexShrink: 0 }}>
-            {username.charAt(0).toUpperCase()}
-          </div>
-          {editing ? (
-            <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-              <input autoFocus value={tmp}
-                onChange={e => setTmp(e.target.value)}
-                onKeyDown={e => { if (e.key === 'Enter') saveName(); if (e.key === 'Escape') setEditing(false) }}
-                style={{ width: 120, fontSize: 12, padding: '4px 8px', borderRadius: 6 }} />
-              <button onClick={saveName}
-                style={{ background: 'var(--primary)', border: 'none', borderRadius: 6, color: '#fff', fontSize: 12, padding: '4px 8px', cursor: 'pointer' }}>✓</button>
+        {/* User + Logout menu */}
+        <div ref={menuRef} style={{ position: 'relative' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}
+            onClick={() => setMenuOpen(o => !o)}>
+            <div style={{ width: 34, height: 34, background: 'var(--primary)', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 700, fontSize: 13, flexShrink: 0 }}>
+              {displayName.charAt(0).toUpperCase()}
             </div>
-          ) : (
-            <div className="topbar-username" style={{ cursor: 'pointer' }}
-              onClick={() => { setTmp(username); setEditing(true) }} title="คลิกเพื่อแก้ไขชื่อ">
-              <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)', lineHeight: 1.2 }}>{username} ✏️</div>
-              <div className="topbar-subtitle" style={{ fontSize: 11, color: 'var(--text-muted)' }}>Owner · C-Screen</div>
+            <div className="topbar-username">
+              <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)', lineHeight: 1.2 }}>{displayName}</div>
+              <div className="topbar-subtitle" style={{ fontSize: 11, color: 'var(--text-muted)' }}>{roleLabel} · C-Screen</div>
+            </div>
+          </div>
+
+          {menuOpen && (
+            <div style={{
+              position: 'absolute', right: 0, top: 46, background: '#fff',
+              border: '1px solid var(--border)', borderRadius: 8, boxShadow: 'var(--shadow-md)',
+              minWidth: 160, zIndex: 60, overflow: 'hidden',
+            }}>
+              <button
+                onClick={handleLogout}
+                disabled={loggingOut}
+                className="btn-outline"
+                style={{
+                  width: '100%', textAlign: 'left', padding: '10px 14px', border: 'none',
+                  background: 'transparent', fontSize: 13, color: 'var(--danger)',
+                  cursor: loggingOut ? 'not-allowed' : 'pointer', opacity: loggingOut ? .6 : 1,
+                }}>
+                {loggingOut ? 'กำลังออกจากระบบ...' : '🚪 ออกจากระบบ'}
+              </button>
             </div>
           )}
         </div>

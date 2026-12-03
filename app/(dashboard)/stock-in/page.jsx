@@ -1,6 +1,7 @@
 'use client'
 import { useState, useEffect } from 'react'
-import { getStockIn, getSuppliers, insertStockIn } from '@/lib/db'
+import { receiveMaterial } from '@/lib/actions/stock.actions'
+import { getStockIn, getSuppliers, getMaterials } from '@/lib/db'
 import { supabase } from '@/lib/supabase'
 import { todayStr } from '@/lib/docUtils'
 import LoadingSpinner from '@/components/ui/LoadingSpinner'
@@ -15,7 +16,7 @@ function genLot(count) {
 const emptyForm = (count = 0) => ({
   received_at: todayStr(),
   supplier_id: '',
-  item_name: '',
+  item_name: '', material_id: '',
   qty: '',
   cost_per_unit: '',
   vat_pct: '',
@@ -25,6 +26,8 @@ const emptyForm = (count = 0) => ({
 })
 
 export default function StockInPage() {
+  const [materials,setMaterials] = useState([])
+  const [requestId,setRequestId] = useState(null)
   const [rows, setRows]             = useState([])
   const [suppliers, setSuppliers]   = useState([])
   const [loading, setLoading]       = useState(true)
@@ -36,7 +39,8 @@ export default function StockInPage() {
   useEffect(() => { load() }, [])
 
   async function load() {
-    const [siRes, supRes] = await Promise.all([getStockIn(), getSuppliers()])
+    const [siRes, supRes, matRes] = await Promise.all([getStockIn(), getSuppliers(), getMaterials()])
+    setMaterials(matRes.data || [])
     const r = siRes.data || []
     setRows(r)
     setSuppliers(supRes.data || [])
@@ -62,35 +66,21 @@ export default function StockInPage() {
       const { data } = supabase.storage.from('stock-images').getPublicUrl(path)
       return data?.publicUrl || imgPreview
     }
-    return imgPreview
+    throw new Error(error.message || 'อัปโหลดรูปไม่สำเร็จ')
   }
 
   async function handleSave() {
-    if (!form.item_name || !form.qty || !form.cost_per_unit) return alert('กรุณากรอก รายการ / จำนวน / ต้นทุนต่อหน่วย')
-    setSaving(true)
-    const code      = 'SI-' + String(Math.max((rows.length || 0) + 1, 1001)).padStart(4, '0')
-    const subtotal  = parseFloat(form.qty) * parseFloat(form.cost_per_unit)
-    const vatAmt    = subtotal * (parseFloat(form.vat_pct) || 0) / 100
-    const total     = subtotal + vatAmt
-    let image_url   = form.image_url
-    if (imgFile) image_url = await uploadImage()
-    await insertStockIn({
-      code,
-      lot_number:    form.lot_number,
-      received_at:   form.received_at,
-      supplier_id:   form.supplier_id || null,
-      item_name:     form.item_name,
-      qty:           parseFloat(form.qty),
-      cost_per_unit: parseFloat(form.cost_per_unit),
-      vat_pct:       parseFloat(form.vat_pct) || 0,
-      total,
-      note:          form.note,
-      image_url:     image_url || null,
-      material_id:   null,
-      shipping_cost: 0,
-    })
-    setImgFile(null); setImgPreview(null); setSaving(false)
-    load()
+    if (saving) return
+    if (!form.material_id || Number(form.qty) <= 0 || form.cost_per_unit === '' || Number(form.cost_per_unit) < 0) return alert('กรุณาเลือกวัตถุดิบ ระบุจำนวน และราคาทุน')
+    const token = requestId || crypto.randomUUID()
+    setRequestId(token); setSaving(true)
+    try {
+      const image = imgFile ? await uploadImage() : form.image_url || null
+      const result = await receiveMaterial({ requestId: token, materialId: form.material_id, qty: Number(form.qty), cost: Number(form.cost_per_unit), supplierId: form.supplier_id || null, date: form.received_at, note: form.note, image, vat: Number(form.vat_pct || 0) })
+      if (result.error) return alert(result.error)
+      setRequestId(null); setImgFile(null); setImgPreview(null); await load()
+    } catch (e) { alert(e.message || 'บันทึกไม่สำเร็จ กรุณาลองใหม่') }
+    finally { setSaving(false) }
   }
 
   const subtotal = form.qty && form.cost_per_unit
@@ -126,7 +116,7 @@ export default function StockInPage() {
         <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:20 }}>
           <h2 style={{ fontSize:16, fontWeight:800, color:'var(--text)' }}>📥 รับสินค้าเข้า</h2>
           <div style={{ background:'var(--primary-light)', border:'1px solid var(--primary)', borderRadius:8, padding:'6px 14px', fontSize:13, fontWeight:700, color:'var(--primary)', fontFamily:'monospace' }}>
-            {form.lot_number}
+            สร้างเลขล็อตเมื่อบันทึก
           </div>
         </div>
 
@@ -150,8 +140,7 @@ export default function StockInPage() {
           {/* รายการ */}
           <div style={{ display:'flex', flexDirection:'column', gap:6, gridColumn:'1 / -1' }}>
             <label style={{ fontSize:13, fontWeight:600 }}>📦 รายการสินค้า *</label>
-            <input type="text" placeholder="เช่น เสื้อโปโล Size M สีขาว, หมึกซิลค์สกรีน..."
-              value={form.item_name} onChange={e => setForm({ ...form, item_name: e.target.value })} />
+            <select value={form.material_id} onChange={e => setForm({ ...form, material_id: e.target.value })}><option value="">— เลือกวัตถุดิบที่จะเพิ่มยอดสต๊อก —</option>{materials.map(m => <option key={m.id} value={m.id}>{m.name} · {m.unit}</option>)}</select><a href="/stock">เพิ่มวัตถุดิบใหม่ที่หน้าสต๊อก</a>
           </div>
 
           {/* จำนวน */}
@@ -223,12 +212,8 @@ export default function StockInPage() {
           <div style={{ display:'flex', flexDirection:'column', gap:6, gridColumn:'1 / -1' }}>
             <label style={{ fontSize:13, fontWeight:600 }}>🏷️ เลข LOT</label>
             <div style={{ display:'flex', gap:8 }}>
-              <input readOnly value={form.lot_number}
+              <input readOnly value="ระบบออกเลขล็อตเมื่อบันทึกสำเร็จ"
                 style={{ flex:1, background:'var(--bg)', fontFamily:'monospace', fontWeight:700, color:'var(--primary)', letterSpacing:1 }} />
-              <button className="btn btn-outline" style={{ fontSize:13 }}
-                onClick={() => setForm(f => ({ ...f, lot_number: genLot(rows.length) }))}>
-                🔄 สุ่มใหม่
-              </button>
             </div>
           </div>
         </div>

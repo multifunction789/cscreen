@@ -1,5 +1,6 @@
 import { NextResponse }          from 'next/server'
 import { uploadFileToDrive }     from '@/lib/drive'
+import { authorizeDrive } from '@/lib/drive-auth'
 
 /**
  * POST /api/drive/upload
@@ -13,6 +14,9 @@ import { uploadFileToDrive }     from '@/lib/drive'
  */
 export async function POST(req) {
   try {
+    const auth = await authorizeDrive()
+    if (auth.error) return NextResponse.json({ error: auth.error }, { status: auth.status })
+    if (Number(req.headers.get('content-length') || 0) > 20 * 1024 * 1024) return NextResponse.json({ error: 'ไฟล์ใหญ่เกิน 20 MB' }, { status: 413 })
     const form     = await req.formData()
     const folderId = form.get('folderId')
     const filename = form.get('filename')
@@ -22,6 +26,10 @@ export async function POST(req) {
     if (!folderId) {
       return NextResponse.json({ error: 'folderId required' }, { status: 400 })
     }
+    const { data: customer, error: folderError } = await auth.db.from('customers').select('id').eq('drive_folder_id', String(folderId)).limit(1).maybeSingle()
+    if (folderError || !customer) return NextResponse.json({ error: 'โฟลเดอร์นี้ไม่ได้ผูกกับลูกค้าในระบบ' }, { status: 403 })
+    if (file && file.size > 20 * 1024 * 1024) return NextResponse.json({ error: 'ไฟล์ใหญ่เกิน 20 MB' }, { status: 413 })
+    if (dataUrl && (typeof dataUrl !== 'string' || !/^data:[\w.+/-]+;base64,[A-Za-z0-9+/=\r\n]+$/.test(dataUrl) || dataUrl.length > 28 * 1024 * 1024)) return NextResponse.json({ error: 'ข้อมูลไฟล์ไม่ถูกต้องหรือใหญ่เกินไป' }, { status: 400 })
 
     let buffer, mimeType, finalName
 

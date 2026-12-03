@@ -235,6 +235,16 @@ tbody tr:last-child td { border-bottom: none; }
   #print-area [style*="repeat("] { grid-template-columns: 1fr !important; }
 }
 
+.workflow-form label { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.workflow-form input:not([type="checkbox"]),
+.workflow-form select,
+.workflow-form textarea { width: 100%; min-width: 0; box-sizing: border-box; }
+.workflow-form textarea { min-height: 80px; resize: vertical; }
+.workflow-form label:has(input[type="checkbox"]) { flex-direction: row; align-items: center; }
+.workflow-form input[type="checkbox"] { width: auto; }
+.workflow-form > label { margin-bottom: 12px; }
+.workflow-form h2 { margin-bottom: 16px; }
+
 /* ===== PRINT — A4 เฉพาะ #print-area ===== */
 @media print {
   @page { size: A4 portrait; margin: 15mm; }

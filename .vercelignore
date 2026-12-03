@@ -1,0 +1,9 @@
+/docs
+/Claude outputs
+/scripts
+/supabase
+/AGENTS.md
+.env.local
+.env.development*
+.env.*.local
+*.log

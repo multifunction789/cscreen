@@ -1,4 +1,6 @@
 'use client'
+import ProductionFields from '@/components/ProductionFields'
+import { thaiAmountToWords } from '@/lib/money.mjs'
 import { useState, useEffect } from 'react'
 import {
   getQuotations, insertQuotation, updateQuotation, deleteQuotation,
@@ -7,6 +9,10 @@ import {
 import { fmtDate, SHOP } from '@/lib/shop'
 import { todayStr, exportJpeg, shareDoc, printDoc } from '@/lib/docUtils'
 import LoadingSpinner from '@/components/ui/LoadingSpinner'
+// [MODIFY — Stage 6] เพิ่มปุ่ม "✅ ยืนยันรับงาน" + Brand selector ตาม Spec Folder Structure
+// section 4 ("ฟอร์มอื่นเดิมไม่แตะ") — ฟอร์ม/ตาราง/handleSave เดิมทั้งหมดคงไว้ 100%
+import { confirmQuotation } from '@/lib/actions/quotation.actions'
+import { listBrands } from '@/lib/actions/brand.actions'
 
 /* ── Blue theme ───────────────────────────────────────────── */
 const C = {
@@ -25,31 +31,7 @@ const STATUS_BADGE = {
 }
 
 /* ── Thai Baht → Words ────────────────────────────────────── */
-function thaiAmountToWords(amount) {
-  const ones = ['','หนึ่ง','สอง','สาม','สี่','ห้า','หก','เจ็ด','แปด','เก้า']
-  const pos  = ['','สิบ','ร้อย','พัน','หมื่น','แสน']
-  function chunk(n) {
-    if (n === 0) return ''
-    const s = String(n); let out = ''
-    for (let i = 0; i < s.length; i++) {
-      const d = parseInt(s[i]), p = s.length - i - 1
-      if (d === 0) continue
-      if (p === 1 && d === 1) { out += 'สิบ'; continue }
-      if (p === 1 && d === 2) { out += 'ยี่สิบ'; continue }
-      out += ones[d] + pos[p]
-    }
-    return out
-  }
-  const fixed = parseFloat(amount || 0).toFixed(2)
-  const [bStr, sStr] = fixed.split('.')
-  const baht = parseInt(bStr), satang = parseInt(sStr)
-  let result = baht === 0 ? 'ศูนย์'
-    : baht >= 1000000 ? chunk(Math.floor(baht / 1000000)) + 'ล้าน' + chunk(baht % 1000000)
-    : chunk(baht)
-  result += 'บาท'
-  if (satang > 0) result += chunk(satang) + 'สตางค์'
-  return result + 'ถ้วน'
-}
+
 
 const emptyItem = { desc: '', qty: 1, price: 0, amount: 0, sizes: {} }
 function calcItems(items) {
@@ -57,7 +39,7 @@ function calcItems(items) {
 }
 const emptyForm = () => ({
   customer_id: '', valid_until: '', document_date: todayStr(),
-  notes: '', vat_pct: 0, discount: 0,
+  notes: '', vat_pct: 0, discount: 0, brand_id: '',
   items: [{ ...emptyItem }],
 })
 
@@ -65,6 +47,8 @@ export default function QuotationPage() {
   const [rows, setRows]           = useState([])
   const [customers, setCustomers] = useState([])
   const [invoices, setInvoices]   = useState([])
+  const [brands, setBrands]       = useState([]) // [NEW — Stage 6] สำหรับ Brand selector
+  const [confirmingId, setConfirmingId] = useState(null) // [NEW — Stage 6]
   const [loading, setLoading]     = useState(true)
   const [search, setSearch]       = useState('')
   const [filterStatus, setFilter] = useState('')
@@ -88,11 +72,31 @@ export default function QuotationPage() {
   }, [view])
 
   async function load() {
-    const [qtRes, cusRes, invRes] = await Promise.all([getQuotations(), getCustomers(), getInvoices()])
+    const [qtRes, cusRes, invRes, brandRes] = await Promise.all([
+      getQuotations(), getCustomers(), getInvoices(), listBrands(),
+    ])
     setRows(qtRes.data    || [])
     setCustomers(cusRes.data  || [])
     setInvoices(invRes.data   || [])
+    setBrands(brandRes.data   || []) // [NEW — Stage 6]
     setLoading(false)
+  }
+
+  // [NEW — Stage 6] ปุ่ม "✅ ยืนยันรับงาน" — เรียก RPC confirm_quotation_to_job() ผ่าน
+  // Server Action (lib/actions/quotation.actions.ts) แล้วพาไปหน้า Job Order V2 ที่สร้างขึ้น
+  async function handleConfirmToJob(qt) {
+    if (!confirm(`ยืนยันรับงานจาก ${qt.code} — ระบบจะสร้างใบงาน (Job Order) V2 ให้อัตโนมัติ ต้องการดำเนินการต่อหรือไม่?`)) return
+    setConfirmingId(qt.id)
+    const { data: jobOrderId, error } = await confirmQuotation(qt.id)
+    setConfirmingId(null)
+    if (error) {
+      alert('เกิดข้อผิดพลาด: ' + error)
+      return
+    }
+    await load()
+    if (jobOrderId && confirm('✅ ยืนยันรับงานสำเร็จ — ต้องการเปิดดูใบงานที่สร้างขึ้นเลยหรือไม่?')) {
+      window.location.href = `/joborder/${jobOrderId}`
+    }
   }
 
   function updateItem(idx, key, val) {
@@ -124,6 +128,7 @@ export default function QuotationPage() {
       items, subtotal, discount: discAmt,
       vat_pct: parseFloat(form.vat_pct) || 0, vat_amount: vatAmt,
       total, notes: form.notes, status: 'รออนุมัติ',
+      brand_id: form.brand_id || null, // [NEW — Stage 6]
     }
     if (editId) {
       const { error } = await updateQuotation(editId, payload)
@@ -152,6 +157,7 @@ export default function QuotationPage() {
       customer_id: qt.customer_id, valid_until: qt.valid_until || '',
       document_date: qt.document_date || todayStr(),
       notes: qt.notes || '', vat_pct: qt.vat_pct || 0, discount: qt.discount || 0,
+      brand_id: qt.brand_id || '', // [NEW — Stage 6]
       items: (qt.items && qt.items.length ? qt.items : [{ desc: qt.item_desc || '', qty: 1, price: qt.total, amount: qt.total }]).map(it => ({ ...it, sizes: it.sizes || {} })),
     })
     setCustSearch('')
@@ -242,14 +248,14 @@ export default function QuotationPage() {
             <div style={{ display: 'grid', gridTemplateColumns: '1.35fr .65fr', gap: 14, paddingBottom: 12, borderBottom: '1.5px solid #e5e7eb' }}>
               {/* Brand */}
               <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
-                <img src="/cscreen-logo.png" alt="C-Screen"
+                <img src={SHOP.logo} alt={SHOP.name}
                   style={{ height: 66, width: 66, objectFit: 'contain', flexShrink: 0 }} />
                 <div style={{ lineHeight: 1.65 }}>
                   <div style={{ fontWeight: 900, fontSize: 12.5, color: '#111' }}>
-                    ร้าน C-Screen สกรีนเสื้อ-ตัด-เย็บ-ปัก ครบวงจร - หนองจอก
+                    {SHOP.name}
                   </div>
                   <div style={{ fontSize: 9.5, color: '#374151' }}>
-                    68/148 หมู่บ้านอมรทรัพย์ ซอยอยู่วิทยา 18 ถนนสุวินทวงศ์ แขวงกระทุ่มราย เขตหนองจอก กรุงเทพมหานคร 10530
+                    {SHOP.address}
                   </div>
                   <div style={{ fontSize: 9.5, color: '#374151' }}>เลขประจำตัวผู้เสียภาษี {SHOP.taxId}</div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
@@ -540,7 +546,7 @@ export default function QuotationPage() {
           </div>
 
           {/* Row 2 */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2,1fr)', gap: 10, marginBottom: 12 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 10, marginBottom: 12 }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
               <label>VAT (%)</label>
               <select value={form.vat_pct} onChange={e => setForm({ ...form, vat_pct: e.target.value })}>
@@ -551,6 +557,14 @@ export default function QuotationPage() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
               <label>ส่วนลด (฿)</label>
               <input type="number" min="0" value={form.discount} onChange={e => setForm({ ...form, discount: e.target.value })} />
+            </div>
+            {/* [NEW — Stage 6] Brand selector ตาม Spec Folder Structure section 4 */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+              <label>Brand</label>
+              <select value={form.brand_id} onChange={e => setForm({ ...form, brand_id: e.target.value })}>
+                <option value="">-- ไม่ระบุ --</option>
+                {brands.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+              </select>
             </div>
           </div>
 
@@ -573,6 +587,7 @@ export default function QuotationPage() {
                     <td style={{ padding: '3px 5px' }}>
                       <input type="text" placeholder="รายละเอียด" value={it.desc}
                         onChange={e => updateItem(i, 'desc', e.target.value)} style={{ width: '100%' }} />
+<ProductionFields prefix={`รายการ ${i + 1}`} value={it.production || {}} onChange={value => updateItem(i, 'production', value)} />
                       <div style={{ display:'flex', gap:4, marginTop:4, flexWrap:'wrap', alignItems:'center' }}>
                         <span style={{ fontSize:10, color:'var(--text-muted)', fontWeight:600 }}>ไซซ์:</span>
                         {['SS','S','M','L','XL','2XL','3XL','4XL','5XL','6XL'].map(s => (
@@ -681,6 +696,15 @@ export default function QuotationPage() {
                             <button className="btn btn-outline btn-sm" style={{ color: 'var(--danger)' }} onClick={() => handleDelete(q)}>ลบ</button>
                             <button className="btn btn-primary btn-sm" onClick={() => handleConvertToInvoice(q)}>→ INV</button>
                           </>)}
+                          {/* [NEW — Stage 6] ปุ่ม "✅ ยืนยันรับงาน" ตาม Spec Folder Structure
+                              section 4 — ซ่อนถ้าปฏิเสธไปแล้ว (ยืนยันไม่ได้อยู่แล้ว, RPC จะ error
+                              ก็จริงแต่ซ่อนไว้ตั้งแต่ UI ชั้นที่ 1 ตาม 4-layer defense-in-depth) */}
+                          {q.status !== 'ปฏิเสธ' && (
+                            <button className="btn btn-success btn-sm" disabled={confirmingId === q.id}
+                              onClick={() => handleConfirmToJob(q)} style={{ opacity: confirmingId === q.id ? .6 : 1 }}>
+                              {confirmingId === q.id ? 'กำลังยืนยัน...' : '✅ ยืนยันรับงาน'}
+                            </button>
+                          )}
                         </td>
                       </tr>
                     )

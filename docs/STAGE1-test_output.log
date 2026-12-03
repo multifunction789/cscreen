@@ -1,0 +1,67 @@
+############################################
+# Seed two test auth.users rows
+############################################
+USER_A(owner candidate)=df54180f-3e00-41e7-a43c-5332190993ca
+USER_B(staff)=8650dd05-77a1-4fac-aedc-8db0f3c4a56e
+
+############################################
+# TEST GROUP 1: profiles auto-create trigger
+############################################
+PASS | T1.1 new auth.users row auto-creates profiles row with role=sales
+PASS | T1.2 new profiles row defaults is_active=false
+
+############################################
+# TEST GROUP 2: profiles RLS (self-read only, no direct write)
+############################################
+PASS | T2.1 authenticated user sees own profiles row
+PASS | T2.2 authenticated user cannot see another user's profiles row
+PASS | T2.3 authenticated user cannot INSERT into profiles directly (RLS blocks)
+PASS | T2.4 anon sees zero profiles rows
+
+############################################
+# TEST GROUP 3: document_sequences direct access is fully blocked
+############################################
+PASS | T3.1 authenticated cannot read document_sequences directly (no policy)
+PASS | T3.2 authenticated cannot INSERT into document_sequences directly
+
+############################################
+# TEST GROUP 4: next_number() permission + correctness
+############################################
+PASS | T4.1 anon cannot call next_number() (EXECUTE revoked)
+PASS | T4.2 first call in period 2609 returns JOB-2609-0001
+PASS | T4.3 second call in same period increments to 0002
+PASS | T4.4 new period 2610 restarts at 0001 (independent counter)
+PASS | T4.5 invalid doc_type is rejected
+
+############################################
+# TEST GROUP 5: next_number() concurrency (20 parallel callers)
+############################################
+PASS | T5.1 20 concurrent callers produce 20 results
+PASS | T5.2 all 20 concurrent results are unique (no collision/duplicate number)
+
+############################################
+# TEST GROUP 6: brands RLS + seed data accuracy
+############################################
+PASS | T6.1 seeded brand name matches lib/shop.js SHOP.name exactly
+PASS | T6.2 seeded tax_id matches lib/shop.js SHOP.taxId exactly
+PASS | T6.3 active authenticated user (sales, is_active=true) can SELECT brands
+PASS | T6.4 inactive authenticated user (is_active=false) sees zero brands (RLS blocks)
+PASS | T6.5 sales role (non owner/admin) cannot INSERT into brands
+PASS | T6.6 owner role CAN INSERT into brands
+
+############################################
+# TEST GROUP 7: named owner seed migration (v11) logic, using synthetic email
+############################################
+PASS | T7.1 v11 seed script runs without error for a valid, existing email
+PASS | T7.2 the named email becomes role=owner
+PASS | T7.3 the named email becomes is_active=true
+PASS | T7.4 an unrelated existing user is NOT auto-elevated (still sales)
+PASS | T7.5 an unrelated existing user is NOT auto-activated (still inactive)
+PASS | T7.6 exactly one owner exists in the whole table after seeding
+PASS | T7.7 v11 seed script fails loudly (non-zero exit) for a non-existent email
+PASS | T7.8 v11 error message clearly explains why it failed
+
+############################################
+# SUMMARY
+############################################
+PASS=29 FAIL=0

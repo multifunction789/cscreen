@@ -1,6 +1,8 @@
 'use client'
+import { thaiAmountToWords } from '@/lib/money.mjs'
+import { settleReceipt } from '@/lib/actions/payment.actions'
 import { useState, useEffect } from 'react'
-import { getReceipts, updateReceipt, deleteReceipt, insertTransaction } from '@/lib/db'
+import { getReceipts, updateReceipt, deleteReceipt } from '@/lib/db'
 import { supabase } from '@/lib/supabase'
 import { fmtDate, SHOP } from '@/lib/shop'
 import { todayStr, exportJpeg, shareDoc, uploadFile, printDoc } from '@/lib/docUtils'
@@ -16,31 +18,7 @@ const C = {
 }
 
 /* ── Thai Baht → Words ────────────────────────────────────── */
-function thaiAmountToWords(amount) {
-  const ones = ['','หนึ่ง','สอง','สาม','สี่','ห้า','หก','เจ็ด','แปด','เก้า']
-  const pos  = ['','สิบ','ร้อย','พัน','หมื่น','แสน']
-  function chunk(n) {
-    if (n === 0) return ''
-    const s = String(n); let out = ''
-    for (let i = 0; i < s.length; i++) {
-      const d = parseInt(s[i]), p = s.length - i - 1
-      if (d === 0) continue
-      if (p === 1 && d === 1) { out += 'สิบ'; continue }
-      if (p === 1 && d === 2) { out += 'ยี่สิบ'; continue }
-      out += ones[d] + pos[p]
-    }
-    return out
-  }
-  const fixed = parseFloat(amount || 0).toFixed(2)
-  const [bStr, sStr] = fixed.split('.')
-  const baht = parseInt(bStr), satang = parseInt(sStr)
-  let result = baht === 0 ? 'ศูนย์'
-    : baht >= 1000000 ? chunk(Math.floor(baht / 1000000)) + 'ล้าน' + chunk(baht % 1000000)
-    : chunk(baht)
-  result += 'บาท'
-  if (satang > 0) result += chunk(satang) + 'สตางค์'
-  return result + 'ถ้วน'
-}
+
 
 export default function ReceiptPage() {
   const [rows, setRows]               = useState([])
@@ -70,13 +48,10 @@ export default function ReceiptPage() {
   }
 
   async function handlePay(r) {
-    await updateReceipt(r.id, { paid: true, payment_method: payMethod })
-    await insertTransaction({
-      description: `รับชำระ ${r.code} – ${r.customers?.name || ''}`,
-      type: 'รายรับ', amount: r.total, transaction_date: todayStr(),
-      invoice_id: r.invoice_id || null,
-    })
-    load()
+    const result = await settleReceipt(r.id, payMethod)
+    if (result.error) { alert('รับเงินไม่สำเร็จ: ' + result.error); return }
+    setView(v => v?.id === r.id ? { ...v, ...result.data } : v)
+    await load()
   }
 
   async function handleFileAttach(r, file) {
@@ -90,7 +65,9 @@ export default function ReceiptPage() {
 
   async function handleDelete(r) {
     if (!confirm(`ลบใบเสร็จ ${r.code} ใช่ไหม?\n\nใบแจ้งหนี้ที่เชื่อมอยู่จะสามารถออกใบเสร็จใหม่ได้`)) return
-    await deleteReceipt(r.id)
+    if (r.paid) return alert('ใบเสร็จรับเงินแล้ว ไม่สามารถลบได้ ต้องตรวจสอบการกลับรายการก่อน')
+    const { error } = await deleteReceipt(r.id)
+    if (error) return alert(error.message)
     if (view?.id === r.id) setView(null)
     load()
   }
@@ -112,7 +89,9 @@ export default function ReceiptPage() {
   ════════════════════════════════════════════════════════════ */
   if (view) {
     const cust = view.customers || {}
-    const inv  = view.invoices  || {}
+    const sourceInvoice = view.invoices || {}
+    const installment = Number(view.total) < Number(sourceInvoice.total)
+    const inv = installment ? { code: sourceInvoice.code, items: [{ desc: `รับชำระบางส่วนตามใบแจ้งหนี้ ${sourceInvoice.code || ''}`, qty: 1, price: view.total, amount: view.total }] } : sourceInvoice
 
     return (
       <div style={{ maxWidth: 794, margin: '0 auto', padding: 24 }}>
@@ -130,7 +109,7 @@ export default function ReceiptPage() {
                 </select>
                 <button className="btn btn-primary"
                   style={{ background: C.primary, borderColor: C.primary }}
-                  onClick={() => { handlePay(view); setView(null) }}>
+                  onClick={() => { handlePay(view) }}>
                   ✓ รับชำระเงิน
                 </button>
               </div>
@@ -173,14 +152,14 @@ export default function ReceiptPage() {
             <div style={{ display: 'grid', gridTemplateColumns: '1.35fr .65fr', gap: 14, paddingBottom: 12, borderBottom: '1.5px solid #e5e7eb' }}>
               {/* Brand */}
               <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
-                <img src="/cscreen-logo.png" alt="C-Screen"
+                <img src={SHOP.logo} alt={SHOP.name}
                   style={{ height: 66, width: 66, objectFit: 'contain', flexShrink: 0 }} />
                 <div style={{ lineHeight: 1.65 }}>
                   <div style={{ fontWeight: 900, fontSize: 12.5, color: '#111' }}>
-                    ร้าน C-Screen สกรีนเสื้อ-ตัด-เย็บ-ปัก ครบวงจร - หนองจอก
+                    {SHOP.name}
                   </div>
                   <div style={{ fontSize: 9.5, color: '#374151' }}>
-                    68/148 หมู่บ้านอมรทรัพย์ ซอยอยู่วิทยา 18 ถนนสุวินทวงศ์ แขวงกระทุ่มราย เขตหนองจอก กรุงเทพมหานคร 10530
+                    {SHOP.address}
                   </div>
                   <div style={{ fontSize: 9.5, color: '#374151' }}>เลขประจำตัวผู้เสียภาษี {SHOP.taxId}</div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
@@ -196,8 +175,8 @@ export default function ReceiptPage() {
               </div>
               {/* Doc badge */}
               <div style={{ textAlign: 'right' }}>
-                <div style={{ fontSize: 26, fontWeight: 900, color: C.primary, lineHeight: 1 }}>ใบเสร็จรับเงิน</div>
-                <div style={{ fontSize: 10, letterSpacing: 2, color: '#6b7280', fontWeight: 700, marginTop: 2 }}>RECEIPT</div>
+                <div style={{ fontSize: 18, fontWeight: 900, color: C.primary, lineHeight: 1.4 }}>ใบเสร็จ/ใบกำกับภาษี</div>
+                <div style={{ fontSize: 10, letterSpacing: 2, color: '#6b7280', fontWeight: 700, marginTop: 2 }}>Receipt/Tax Invoice</div>
                 <div style={{
                   display: 'inline-block', marginTop: 6, padding: '3px 10px', borderRadius: 99,
                   background: view.paid ? C.light : '#FFF7ED',

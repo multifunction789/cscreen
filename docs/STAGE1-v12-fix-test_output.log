@@ -1,0 +1,30 @@
+############################################
+# Seed test users: one active, one inactive
+############################################
+USER_ACTIVE=48ade2a7-2b2b-4b00-8db8-0ff917cde44c (role=sales, is_active=true)
+USER_INACTIVE=7973e23b-4553-42c5-8198-97caa14b0cf7 (role=sales, is_active=false, default from signup trigger)
+
+############################################
+# TEST GROUP A: next_number() authorization (the fix)
+############################################
+PASS | A.1 anon cannot call next_number() (GRANT-level block, unchanged)
+PASS | A.2 authenticated + is_active=false is rejected with ACCOUNT_INACTIVE (the fix)
+PASS | A.3 authenticated + is_active=true succeeds and returns a real number
+PASS | A.4 authenticated with no profiles row at all is rejected with PROFILE_NOT_FOUND
+
+############################################
+# TEST GROUP B: unauthorized calls must NOT consume the sequence
+############################################
+PASS | B.1 baseline: first call for PAY/4001 is PAY-4001-0001
+PASS | B.2 next valid call is still PAY-4001-0002 (3 failed calls consumed nothing, no gap)
+
+############################################
+# TEST GROUP C: concurrency still holds after adding the auth check
+############################################
+PASS | C.1 20 concurrent authorized callers produce 20 results
+PASS | C.2 all 20 concurrent results are unique (no collision after adding auth check)
+
+############################################
+# SUMMARY
+############################################
+PASS=8 FAIL=0

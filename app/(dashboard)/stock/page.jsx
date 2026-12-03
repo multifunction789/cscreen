@@ -1,6 +1,7 @@
 'use client'
 import { useState, useEffect } from 'react'
 import { getMaterials } from '@/lib/db'
+import StockOperations from '@/components/StockOperations'
 import LoadingSpinner from '@/components/ui/LoadingSpinner'
 
 export default function StockPage() {
@@ -23,6 +24,7 @@ export default function StockPage() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+      <StockOperations materials={rows} onChanged={async () => { const {data,error} = await getMaterials(); if(error) alert(error.message); else setRows(data || []) }} />
 
       {lowStock.length > 0 && (
         <div style={{
@@ -35,7 +37,7 @@ export default function StockPage() {
       )}
 
       <div className="tabs">
-        {[['current','📦 สต๊อกปัจจุบัน'],['moving','📊 Fast/Slow Moving'],['cost','🧮 ต้นทุนต่อ Lot']].map(([v,l]) => (
+        {[['current','📦 สต๊อกปัจจุบัน'],['moving','📊 มูลค่าสต๊อก'],['cost','🧮 ต้นทุนวัตถุดิบ']].map(([v,l]) => (
           <div key={v} className={`tab${tab===v?' active':''}`} onClick={() => setTab(v)}>{l}</div>
         ))}
       </div>
@@ -51,7 +53,7 @@ export default function StockPage() {
             </div>
             <div style={{ display: 'flex', gap: 8 }}>
               <a href="/stock-in" className="btn btn-outline">+ รับเข้าสต๊อก</a>
-              <button className="btn btn-primary">+ เพิ่มรายการ</button>
+
             </div>
           </div>
           <div className="card" style={{ overflow: 'hidden' }}>
@@ -88,22 +90,22 @@ export default function StockPage() {
         </>
       )}
 
-      {/* ── Fast/Slow Moving ── */}
+      {/* ── มูลค่าสต๊อก ── */}
       {tab === 'moving' && (
         <div className="card" style={{ padding: 20 }}>
-          <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text)', marginBottom: 16 }}>📊 Fast/Slow Moving — เรียงตามมูลค่าสต๊อกรวม</div>
+          <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text)', marginBottom: 16 }}>📊 มูลค่าสต๊อก — เรียงตามมูลค่าสต๊อกรวม</div>
           {loading ? <LoadingSpinner /> : sorted.map((s, i) => {
             const val  = s.qty * s.cost_per_unit
             const maxV = sorted[0].qty * sorted[0].cost_per_unit
             const pct  = maxV > 0 ? Math.round(val / maxV * 100) : 0
-            const fast = i < 2
+            const fast = false
             return (
               <div key={s.code} style={{ marginBottom: 14 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <span style={{ fontFamily: 'monospace', fontSize: 11, color: 'var(--primary)', fontWeight: 700 }}>{s.code}</span>
                     <span style={{ fontSize: 13, fontWeight: 600 }}>{s.name}</span>
-                    <span className={fast ? 'badge badge-green' : 'badge badge-gray'}>{fast ? '🔥 Fast' : 'Slow'}</span>
+                    <span className={fast ? 'badge badge-green' : 'badge badge-gray'}>{'มูลค่าคงเหลือ'}</span>
                   </div>
                   <span style={{ fontWeight: 800, fontSize: 13 }}>฿{val.toLocaleString()}</span>
                 </div>
@@ -120,7 +122,7 @@ export default function StockPage() {
       {tab === 'cost' && (
         <div className="card" style={{ overflow: 'hidden' }}>
           <div style={{ padding: '14px 20px', borderBottom: '1px solid var(--border)' }}>
-            <span style={{ fontWeight: 700, fontSize: 14 }}>🧮 ต้นทุนต่อ Lot</span>
+            <span style={{ fontWeight: 700, fontSize: 14 }}>🧮 มูลค่าวัตถุดิบคงเหลือตามราคาทุนเฉลี่ย</span>
           </div>
           {loading ? <LoadingSpinner /> : (
             <div style={{ overflowX: 'auto' }}>

@@ -1,4 +1,5 @@
 'use client'
+import { businessDate, isClosedJob } from '@/lib/workflow.mjs'
 import { useState, useEffect } from 'react'
 import { getDashboardStats, getJobOrders, getTransactions, getCustomers } from '@/lib/db'
 import dynamic from 'next/dynamic'
@@ -30,6 +31,7 @@ export default function DashboardPage() {
   const [txs, setTxs]         = useState([])
   const [customers, setCusts] = useState([])
   const [loaded, setLoaded]   = useState(false)
+  const [error, setError] = useState('')
 
   useEffect(() => {
     Promise.all([getDashboardStats(), getJobOrders(), getTransactions(), getCustomers()])
@@ -40,6 +42,7 @@ export default function DashboardPage() {
         setCusts(cRes.data || [])
         setLoaded(true)
       })
+      .catch(e => setError(e.message || 'โหลดภาพรวมไม่สำเร็จ'))
   }, [])
 
   // สร้าง chart data — รายรับ/รายจ่ายรายเดือน 6 เดือนล่าสุด
@@ -88,7 +91,7 @@ export default function DashboardPage() {
   })()
 
   const urgentFromDB = jobs
-    .filter(j => j.status !== 'ส่งงานแล้ว')
+    .filter(j => !isClosedJob(j))
     .filter(j => j.due_date)
     .sort((a, b) => new Date(a.due_date) - new Date(b.due_date))
     .slice(0, 3)
@@ -99,7 +102,7 @@ export default function DashboardPage() {
   const fmtDate = (d) => d ? new Date(d).toLocaleDateString('th-TH', { day:'2-digit', month:'2-digit' }) : '—'
   const daysLeft = (d) => {
     if (!d) return null
-    const diff = Math.ceil((new Date(d) - new Date()) / 86400000)
+    const diff = Math.round((new Date(d) - new Date(businessDate())) / 86400000)
     if (diff < 0) return { text: `เลยกำหนด ${Math.abs(diff)} วัน`, color: 'var(--danger)' }
     if (diff === 0) return { text: 'ส่งวันนี้!', color: 'var(--danger)' }
     if (diff === 1) return { text: 'ส่งพรุ่งนี้', color: 'var(--warning)' }
@@ -108,6 +111,8 @@ export default function DashboardPage() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+      {error && <p role="alert" style={{color:'var(--danger)'}}>โหลดข้อมูลไม่สำเร็จ: {error}</p>}
+      {loaded && stats.missingDates > 0 && <a href="/production" className="card" style={{padding:16,color:'#92400E',background:'#FFFBEB'}}>มี {stats.missingDates} งานที่ยังไม่ระบุวันส่ง — เปิดหน้าติดตามงานเพื่อจัดแผน</a>}
 
       {/* Page header */}
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
