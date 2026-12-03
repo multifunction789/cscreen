@@ -1,6 +1,7 @@
 'use client'
 import { useState, useEffect } from 'react'
-import { getSuppliers, insertSupplier, updateSupplier, getTransactions, getPurchases, getSetting, upsertSetting } from '@/lib/db'
+import { getSuppliers, insertSupplier, updateSupplier, deleteSupplier, getTransactions, getPurchases, getSetting, upsertSetting } from '@/lib/db'
+import { notify, ask } from '@/lib/feedback'
 import LoadingSpinner from '@/components/ui/LoadingSpinner'
 
 const DEFAULT_CATS = ['เสื้อผ้า','หมึก / สี','อุปกรณ์','ถุงผ้า','อื่น ๆ']
@@ -63,12 +64,30 @@ export default function SupplierPage() {
       if (err) { setError(err.message); setSaving(false); return }
       setEditId(null)
     } else {
-      const code = 'SUP-'+String((rows.length||0)+1).padStart(3,'0')
+      // ใช้เลขสูงสุด+1 (ไม่ใช่จำนวนแถว) — หลังลบรายการ จำนวนแถวลดลงแล้วรหัสจะชนของเดิม
+      const maxNo = rows.reduce((m, s) => Math.max(m, parseInt(/^SUP-(\d+)$/.exec(s.code || '')?.[1] || '0', 10)), 0)
+      const code = 'SUP-'+String(maxNo+1).padStart(3,'0')
       const { error:err } = await insertSupplier({ ...form, code, rating:3 })
       if (err) { setError(err.message); setSaving(false); return }
     }
     setForm(emptyForm); setSaving(false)
     load()
+  }
+
+  async function handleDelete(s) {
+    const spend = spendMap[s.id]
+    const ok = await ask({
+      title: `ลบ ${s.name}?`,
+      message: `${s.code || ''}${spend ? ` · ยอดซื้อ ฿${spend.toLocaleString()}` : ''} — ประวัติจัดซื้อ/รับของที่เคยผูกไว้จะยังอยู่ แต่จะไม่แสดงชื่อซัพพลายเออร์นี้อีก ลบแล้วกู้คืนไม่ได้`,
+      confirmLabel: 'ลบ',
+      danger: true,
+    })
+    if (!ok) return
+    const { error: err } = await deleteSupplier(s.id)
+    if (err) return notify.error(err.message)
+    if (editId === s.id) cancelEdit()
+    setRows(list => list.filter(x => x.id !== s.id))
+    notify.success(`ลบ ${s.name} แล้ว`)
   }
 
   async function addCategory() {
@@ -248,6 +267,9 @@ export default function SupplierPage() {
                       <button onClick={()=>startEdit(s)}
                         style={{ background:'none', border:'none', cursor:'pointer', fontSize:14, padding:'2px 6px', color:'var(--primary)', borderRadius:4 }}
                         title="แก้ไข">✏️</button>
+                      <button onClick={()=>handleDelete(s)}
+                        style={{ background:'none', border:'none', cursor:'pointer', fontSize:14, padding:'2px 6px', color:'var(--danger)', borderRadius:4 }}
+                        title="ลบ" aria-label={`ลบ ${s.name}`}>🗑️</button>
                     </td>
                   </tr>
                 ))}
