@@ -14,6 +14,7 @@ import LoadingSpinner from '@/components/ui/LoadingSpinner'
 import { notify, ask } from '@/lib/feedback'
 import { useDocView } from '@/components/OpenDocParam'
 import DocChain from '@/components/DocChain'
+import PaymentBox from '@/components/PaymentBox'
 import { MockupPanel, MockupImage, mockupList, mockupPayload } from '@/components/MockupAttach'
 import { SIZES } from '@/lib/sizes'
 import DateInput from '@/components/ui/DateInput'
@@ -273,7 +274,7 @@ export default function InvoicePage() {
               </span>
             )}
 
-            <button className="btn btn-primary" onClick={() => printDoc('print-area', `${(cust.name||'').replace(/\s+/g,'_').replace(/[\/\\:*?"<>|]/g,'')}_${view.code}`)}>🖨️ พิมพ์</button>
+            <button className="btn btn-primary" onClick={() => printDoc('print-area', `${(cust.name||'').replace(/\s+/g,'_').replace(/[\/\\:*?"<>|]/g,'')}_${view.code}`, { fitA4: true })}>🖨️ พิมพ์</button>
           </div>
         </div>
 
@@ -466,7 +467,8 @@ export default function InvoicePage() {
               </div>
               <MockupImage urls={mockupList(view)} jobs={viewJobs} />
               </div>
-              {/* Totals */}
+              {/* Totals + Payment */}
+              <div>
               <div style={{ border:'1px solid #e5e7eb', borderRadius:10, overflow:'hidden', fontSize:12 }}>
                 {[
                   { l:'ยอดก่อนส่วนลด', v:(view.subtotal||0).toLocaleString(undefined,{minimumFractionDigits:2}) },
@@ -500,28 +502,8 @@ export default function InvoicePage() {
                 </div>
                 <div style={{ padding:'3px 11px 5px', textAlign:'right', fontSize:9.5, color:'#9ca3af' }}>บาท (THB)</div>
               </div>
-            </div>
-
-            {/* ── PAYMENT ── */}
-            <div style={{
-              marginTop:8, display:'grid', gridTemplateColumns:'1fr 84px', gap:10,
-              alignItems:'center', border:'1px solid rgba(184,15,11,.18)',
-              borderRadius:10, padding:'8px 11px', background:'linear-gradient(135deg,#fff,#FEF2F2)',
-            }}>
-              <div>
-                <div style={{ fontSize:11, color:'#8B0000', fontWeight:900, marginBottom:3 }}>
-                  ช่องทางชำระเงิน / PAYMENT METHOD
-                </div>
-                <div style={{ fontSize:13.5, fontWeight:900, letterSpacing:.4, color:'#111', marginBottom:1 }}>
-                  {SHOP.bankAccount} ธนาคารกสิกรไทย
-                </div>
-                <div style={{ fontSize:11, color:'#374151' }}>ชื่อบัญชี: {SHOP.bankName}</div>
-                <div style={{ fontSize:9.5, color:'#555', marginTop:2 }}>
-                  โอนแล้วส่งสลิปพร้อมแจ้งเลขที่&nbsp;<strong>{view.code}</strong>&nbsp;ทาง LINE:&nbsp;<strong>{SHOP.line}</strong>
-                </div>
-              </div>
-              <div style={{ width:84, height:84, borderRadius:8, border:'1px solid rgba(184,15,11,.3)', background:'#fff', overflow:'hidden', flexShrink:0 }}>
-                <img src="/qr-payment.jpg" alt="QR" style={{ width:'100%', height:'100%', objectFit:'contain' }} />
+              {/* Payment — อยู่ใต้ยอดรวม (คอลัมน์ขวา) เพื่อให้ทั้งใบจบใน A4 หน้าเดียวแม้มีรูป Mockup */}
+              <PaymentBox code={view.code} color="#8B0000" border="rgba(184,15,11,.18)" bg="#FEF2F2" />
               </div>
             </div>
 

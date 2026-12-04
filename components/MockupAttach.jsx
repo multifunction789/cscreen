@@ -96,7 +96,7 @@ export function MockupImage({ urls = [], jobs = [], color = '#8B0000' }) {
       <div style={{ padding: 6, display: 'grid', gridTemplateColumns: list.length > 1 ? '1fr 1fr' : '1fr', gap: 6 }}>
         {list.map((u, i) => wrap(
           <img src={u} alt={`mockup ${i + 1}`} crossOrigin="anonymous"
-            style={{ display: 'block', width: '100%', maxHeight: list.length > 1 ? 160 : 220, objectFit: 'contain', background: '#fff' }} />, u))}
+            style={{ display: 'block', width: '100%', height: list.length > 1 ? 160 : 200, objectFit: 'contain', background: '#fff' }} />, u))}
       </div>
     </div>
   )
